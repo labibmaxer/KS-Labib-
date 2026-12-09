@@ -4,11 +4,12 @@ import type { Session } from '@supabase/supabase-js';
 import { browserClient } from '@/lib/supabase';
 import { DEFAULT_SECTIONS, DEFAULT_SETTINGS, SECTION_LABELS, SECTION_ORDER } from '@/lib/defaults';
 import { merge } from '@/lib/merge';
+import { DEFAULT_EDIT } from '@/lib/edit';
 import JsonEditor, { ImageInput, uploadImage } from './JsonEditor';
 import './admin.css';
 
 type Json = any;
-type Tab = 'overview' | 'projects' | 'reviews' | 'sections' | 'settings' | 'leads';
+type Tab = 'overview' | 'projects' | 'reviews' | 'sections' | 'settings' | 'leads' | 'videos' | 'videosite';
 const sb = browserClient();
 const slugify = (s: string) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project';
 const fmt = (d?: string) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -59,7 +60,7 @@ export default function AdminApp() {
     );
   }
 
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['projects', 'Projects'], ['reviews', 'Reviews'], ['sections', 'Sections'], ['settings', 'Settings'], ['leads', 'Leads']];
+  const tabs: [Tab, string][] = [['overview', 'Overview'], ['projects', 'Projects'], ['reviews', 'Reviews'], ['videos', 'Videos'], ['videosite', 'Video site'], ['sections', 'Sections'], ['settings', 'Settings'], ['leads', 'Leads']];
   return (
     <div className="adm">
       <aside className="side">
@@ -76,6 +77,8 @@ export default function AdminApp() {
         {tab === 'overview' && <Overview go={setTab} />}
         {tab === 'projects' && <Projects say={say} publish={publish} />}
         {tab === 'reviews' && <Reviews say={say} publish={publish} />}
+        {tab === 'videos' && <Videos say={say} publish={publish} />}
+        {tab === 'videosite' && <VideoSite say={say} publish={publish} />}
         {tab === 'sections' && <Sections say={say} publish={publish} />}
         {tab === 'settings' && <Settings say={say} publish={publish} />}
         {tab === 'leads' && <Leads say={say} />}
@@ -500,6 +503,115 @@ function ReviewForm({ init, isNew, onClose, onSave, say }: { init: Json; isNew: 
         </div>
         <div className="sheet-f"><button className="btn-s" onClick={onClose}>Cancel</button><button className="btn-p" onClick={submit}>Save review</button></div>
       </div>
+    </div>
+  );
+}
+
+
+/* ───────── Videos (video-editor site /edit) ───────── */
+const EMPTY_VIDEO: Json = { title: '', kind: 'reel', url: '', thumb: '', client: '', tag: '', featured: false, sort_order: 0 };
+
+function Videos({ say, publish }: { say: (m: string, e?: boolean) => void; publish: (q?: boolean) => Promise<void> }) {
+  const [rows, setRows] = useState<Json[] | null>(null);
+  const [edit, setEdit] = useState<Json | null>(null);
+  const load = useCallback(async () => {
+    const { data, error } = await sb.from('pf_videos').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: false });
+    if (error) say(error.message.includes('pf_videos') ? 'Table pf_videos missing: run db/schema_edit.sql in Supabase SQL Editor first.' : error.message, true);
+    setRows(data || []);
+  }, [say]);
+  useEffect(() => { load(); }, [load]);
+  async function remove(r: Json) {
+    if (!confirm(`Delete "${r.title}"?`)) return;
+    const { error } = await sb.from('pf_videos').delete().eq('id', r.id);
+    if (error) return say(error.message, true);
+    say('Video deleted'); await load(); publish(true);
+  }
+  return (
+    <div>
+      <div className="head-row"><h1 className="h1">Videos</h1><button className="btn-p" onClick={() => setEdit({ ...EMPTY_VIDEO })}>+ Add video</button></div>
+      <p className="muted">Shown on your video site at <a href="/edit" target="_blank" rel="noreferrer">/edit</a>. Paste a YouTube, Vimeo or Google Drive link (Drive file must be shared “Anyone with the link”).</p>
+      {rows === null ? <p className="muted">Loading…</p> : rows.length ? (
+        <div className="list" style={{ marginTop: 14 }}>{rows.map((r) => (
+          <div className="li" key={r.id}>
+            <div className="li-main">
+              {r.thumb ? <img className="thumb" src={r.thumb} alt="" /> : <div className="thumb ph">▶</div>}
+              <div><b>{r.title}</b> <span className="tag">{r.kind === 'long' ? 'long' : 'reel'}</span>{r.featured && <span className="tag">featured</span>}<div className="muted sm">{[r.tag, r.client].filter(Boolean).join(' · ') || r.url}</div></div>
+            </div>
+            <div className="li-act"><a className="btn-s" href={r.url} target="_blank" rel="noreferrer">Open</a><button className="btn-s" onClick={() => setEdit({ ...EMPTY_VIDEO, ...r })}>Edit</button><button className="btn-s del" onClick={() => remove(r)}>Delete</button></div>
+          </div>
+        ))}</div>
+      ) : <p className="muted" style={{ marginTop: 14 }}>No videos yet. Add your first one.</p>}
+      {edit && <VideoForm init={edit} onClose={() => setEdit(null)} say={say} onSaved={async () => { setEdit(null); await load(); publish(); }} />}
+    </div>
+  );
+}
+
+function VideoForm({ init, onClose, say, onSaved }: { init: Json; onClose: () => void; say: (m: string, e?: boolean) => void; onSaved: () => void }) {
+  const [p, setP] = useState<Json>(init);
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: Json) => setP((x: Json) => ({ ...x, [k]: v }));
+  async function save() {
+    if (!p.title.trim()) return say('Title is required', true);
+    if (!/^https?:\/\//i.test((p.url || '').trim())) return say('Paste a full video link starting with https://', true);
+    setBusy(true);
+    const row: Json = { title: p.title.trim(), kind: p.kind === 'long' ? 'long' : 'reel', url: p.url.trim(), thumb: p.thumb || null, client: p.client?.trim() || null, tag: p.tag?.trim() || null, featured: !!p.featured, sort_order: Number(p.sort_order) || 0 };
+    const res = p.id ? await sb.from('pf_videos').update(row).eq('id', p.id) : await sb.from('pf_videos').insert(row);
+    setBusy(false);
+    if (res.error) return say(res.error.message, true);
+    say('Video saved'); onSaved();
+  }
+  return (
+    <div className="modal" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet">
+        <div className="sheet-h"><h2>{p.id ? 'Edit video' : 'New video'}</h2><button className="ico" onClick={onClose}>✕</button></div>
+        <div className="sheet-b">
+          <div className="fld"><label className="lbl">Title *</label><input className="in" value={p.title} onChange={(e) => set('title', e.target.value)} /></div>
+          <div className="two">
+            <div className="fld"><label className="lbl">Type</label><select className="in" value={p.kind} onChange={(e) => set('kind', e.target.value)}><option value="reel">Reel / Short (vertical)</option><option value="long">Long video (horizontal)</option></select></div>
+            <div className="fld"><label className="lbl">Category label</label><input className="in" placeholder="e.g. UGC Ad, Tech, Podcast" value={p.tag ?? ''} onChange={(e) => set('tag', e.target.value)} /></div>
+          </div>
+          <div className="fld"><label className="lbl">Video link *</label><input className="in" placeholder="https://youtube.com/shorts/… or Drive / Vimeo link" value={p.url} onChange={(e) => set('url', e.target.value)} /></div>
+          <div className="fld"><label className="lbl">Thumbnail (optional: YouTube and Drive auto-fill)</label><ImageInput value={p.thumb || ''} onChange={(v) => set('thumb', v)} /></div>
+          <div className="two">
+            <div className="fld"><label className="lbl">Client (optional)</label><input className="in" value={p.client ?? ''} onChange={(e) => set('client', e.target.value)} /></div>
+            <div className="fld"><label className="lbl">Sort order (lower = first)</label><input className="in" type="number" value={p.sort_order ?? 0} onChange={(e) => set('sort_order', e.target.value)} /></div>
+          </div>
+          <label className="chk"><input type="checkbox" checked={!!p.featured} onChange={(e) => set('featured', e.target.checked)} /><span>Featured</span></label>
+        </div>
+        <div className="sheet-f"><button className="btn-s" onClick={onClose}>Cancel</button><button className="btn-p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save video'}</button></div>
+      </div>
+    </div>
+  );
+}
+
+function VideoSite({ say, publish }: { say: (m: string, e?: boolean) => void; publish: (q?: boolean) => Promise<void> }) {
+  const [v, setV] = useState<Json | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    sb.from('pf_settings').select('value').eq('key', 'edit').maybeSingle().then(({ data, error }) => {
+      if (error) say(error.message, true);
+      setV(merge(DEFAULT_EDIT, data?.value || {}));
+    });
+  }, [say]);
+  async function save() {
+    setBusy(true);
+    const { error } = await sb.from('pf_settings').upsert({ key: 'edit', value: v, updated_at: new Date().toISOString() });
+    setBusy(false);
+    if (error) return say(error.message, true);
+    say('Video site saved'); publish(true);
+  }
+  async function reset() {
+    if (!confirm('Reset all video-site text to defaults? Your videos are not affected.')) return;
+    await sb.from('pf_settings').delete().eq('key', 'edit');
+    setV(DEFAULT_EDIT); say('Reset to defaults'); publish(true);
+  }
+  if (!v) return <p className="muted">Loading…</p>;
+  return (
+    <div>
+      <div className="head-row"><h1 className="h1">Video site</h1><div className="row-btns" style={{ margin: 0 }}><a className="btn-s" href="/edit" target="_blank" rel="noreferrer">View /edit ↗</a><button className="btn-s" onClick={reset}>Reset</button><button className="btn-p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div></div>
+      <p className="muted">Text, tools, skills, client reviews and WhatsApp number for the video-editor page. WhatsApp number: digits only with country code (Bangladesh: 880…).</p>
+      <JsonEditor id="edit" value={v} onChange={setV} />
+      <div className="sheet-f" style={{ border: 0, padding: '18px 0' }}><button className="btn-p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
     </div>
   );
 }

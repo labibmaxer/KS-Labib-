@@ -15,6 +15,11 @@ export const TEMPLATES: Record<string, Json> = {
   'process.steps': { t: '', d: '' },
   'hero.cards': { n: '', l: '' },
   'about.stats': { n: '', l: '' },
+  'edit.stats': { n: '', l: '' },
+  'edit.skills.items': { title: '', desc: '' },
+  'edit.tools.items': { name: '', note: '' },
+  'edit.process.steps': { t: '', d: '' },
+  'edit.reviews.items': { name: '', role: '', rating: 5, quote: '', photo: '' },
 };
 
 const IMG_KEY = /(photo|img|image|avatar)$/i;
@@ -65,6 +70,13 @@ export function ImageInput({ value, onChange, placeholder }: { value: string; on
 }
 
 function Prim({ k, v, onChange }: { k: string; v: Json; onChange: (v: Json) => void }) {
+  if (k === 'rating' && typeof v === 'number') {
+    return (
+      <div className="fld"><label className="lbl">Rating</label>
+        <div className="stars-pick">{[1, 2, 3, 4, 5].map((n) => <button type="button" key={n} className={n <= v ? 'on' : ''} aria-label={n + ' stars'} onClick={() => onChange(n)}>★</button>)}</div>
+      </div>
+    );
+  }
   if (typeof v === 'boolean') {
     return <label className="chk"><input type="checkbox" checked={v} onChange={(e) => onChange(e.target.checked)} /><span>{human(k)}</span></label>;
   }
